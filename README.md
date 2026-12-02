@@ -54,7 +54,7 @@ The same orders are not duplicated by subsequent runs: each batch **atomically r
 ### Tests and cleanup
 
 - Unit tests (no Docker needed): `python -m unittest discover -s tests -v`
-- Stop services, keep data: `docker compose down`
+- Stop services: `docker compose down` (database and object-store volumes remain, but the **demo REST fixture catalog is not guaranteed to preserve table registrations** across recreation; rerun the pipeline after restarting).
 - **Destructive** reset (deletes local PostgreSQL and S3 data): `docker compose down -v`
 
 ## Files
@@ -77,7 +77,7 @@ The same orders are not duplicated by subsequent runs: each batch **atomically r
 
 ## Important boundaries
 
-**Learning / local development only.** `apache/iceberg-rest-fixture` is a test fixture, **not** a production catalog. RustFS uses demo credentials and loopback-bound ports. No CI-backed Docker integration run is claimed here.
+**Learning / local development only.** `apache/iceberg-rest-fixture` is a test fixture, **not** a production catalog. RustFS uses demo credentials and loopback-bound ports. Full Docker integration has not been run in this chat; the repository includes Python unit tests and static configuration checks.
 
 This first phase does **not** include CDC, Kafka, Airflow, automatic scheduling, production authentication, authorization, backups, or incremental processing. Those are later phases. The batch uses a temporary local CSV handoff; actual Iceberg tables live in S3-compatible storage.
 
