@@ -113,8 +113,18 @@ def main() -> None:
         )
         gold.writeTo("demo.gold.daily_sales").overwrite(F.lit(True))
 
-        # Collect ONLY the small aggregated report, never the raw order rows.
-        rows = [row.asDict(recursive=True) for row in gold.orderBy("order_date", "city").collect()]
+        # Validate persisted Iceberg output before publishing a dashboard.
+        persisted = spark.table("demo.gold.daily_sales")
+        paid_total = clean.filter(F.col("status") == "paid").agg(F.sum("amount")).first()[0]
+        saved_total = persisted.agg(F.sum("total_amount")).first()[0]
+        if (paid_total or 0) != (saved_total or 0):
+            raise RuntimeError("Gold amount does not match paid orders in Silver")
+
+        # Collect ONLY the small aggregated Iceberg report, never the raw order rows.
+        rows = [
+            row.asDict(recursive=True)
+            for row in persisted.orderBy("order_date", "city").collect()
+        ]
         publish_reports(rows, OUTPUT)
         print(
             f"Loaded Bronze={expected_count}, Silver={valid_count}, "
