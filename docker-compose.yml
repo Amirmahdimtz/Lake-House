@@ -1,0 +1,101 @@
+name: lake-house-mvp
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./sql/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  object-store:
+    image: rustfs/rustfs:1.0.0
+    environment:
+      RUSTFS_ACCESS_KEY: ${OBJECT_STORE_ACCESS_KEY:?set OBJECT_STORE_ACCESS_KEY in .env}
+      RUSTFS_SECRET_KEY: ${OBJECT_STORE_SECRET_KEY:?set OBJECT_STORE_SECRET_KEY in .env}
+      RUSTFS_OBS_LOG_STDOUT_ENABLED: "true"
+      RUSTFS_SERVER_DOMAINS: minio
+    networks:
+      default:
+        aliases:
+          - minio
+          - warehouse.minio
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - object_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:9000/health/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  create-bucket:
+    image: rustfs/rustfs:1.0.0
+    depends_on:
+      object-store:
+        condition: service_healthy
+    environment:
+      OBJECT_STORE_ACCESS_KEY: ${OBJECT_STORE_ACCESS_KEY}
+      OBJECT_STORE_SECRET_KEY: ${OBJECT_STORE_SECRET_KEY}
+    entrypoint: /bin/sh
+    command:
+      - -ec
+      - |
+        curl -sf -o /dev/null --aws-sigv4 aws:amz:us-east-1:s3 --user "$$OBJECT_STORE_ACCESS_KEY:$$OBJECT_STORE_SECRET_KEY" --head http://object-store:9000/warehouse ||
+        curl -sSf --aws-sigv4 aws:amz:us-east-1:s3 --user "$$OBJECT_STORE_ACCESS_KEY:$$OBJECT_STORE_SECRET_KEY" -X PUT http://object-store:9000/warehouse
+
+  rest:
+    image: apache/iceberg-rest-fixture
+    depends_on:
+      create-bucket:
+        condition: service_completed_successfully
+    environment:
+      AWS_ACCESS_KEY_ID: ${OBJECT_STORE_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${OBJECT_STORE_SECRET_KEY}
+      AWS_REGION: us-east-1
+      CATALOG_WAREHOUSE: s3://warehouse/
+      CATALOG_IO__IMPL: org.apache.iceberg.aws.s3.S3FileIO
+      CATALOG_S3_ENDPOINT: http://object-store:9000
+      CATALOG_S3_PATH__STYLE__ACCESS: "true"
+    ports:
+      - "127.0.0.1:8181:8181"
+
+  spark-iceberg:
+    image: tabulario/spark-iceberg
+    depends_on:
+      - rest
+      - postgres
+    environment:
+      AWS_ACCESS_KEY_ID: ${OBJECT_STORE_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${OBJECT_STORE_SECRET_KEY}
+      AWS_REGION: us-east-1
+    volumes:
+      - ./pipeline:/home/iceberg/pipeline:ro
+      - ./data/staging:/home/iceberg/staging:ro
+      - ./output:/home/iceberg/output
+    ports:
+      - "127.0.0.1:8888:8888"
+
+  dashboard:
+    image: python:3.12-alpine
+    command: ["python", "-m", "http.server", "8501", "--directory", "/dashboard"]
+    ports:
+      - "127.0.0.1:8501:8501"
+    volumes:
+      - ./output:/dashboard:ro
+
+volumes:
+  postgres_data:
+  object_data:
