@@ -73,7 +73,7 @@ def main() -> None:
         )
         expected_count = raw.count()
         ensure_tables(spark)
-        raw.writeTo("demo.bronze.orders_raw").overwritePartitions()
+        raw.writeTo("demo.bronze.orders_raw").overwrite(F.lit(True))
 
         clean = raw.select(
             F.col("order_id").cast(LongType()).alias("order_id"),
@@ -101,7 +101,7 @@ def main() -> None:
             raise ValueError("Duplicate order_id detected in source batch")
 
         valid_count = clean.count()
-        clean.writeTo("demo.silver.orders").overwritePartitions()
+        clean.writeTo("demo.silver.orders").overwrite(F.lit(True))
 
         gold = (
             clean.filter(F.col("status") == "paid")
@@ -111,7 +111,7 @@ def main() -> None:
                 F.sum("amount").cast(DecimalType(24, 2)).alias("total_amount"),
             )
         )
-        gold.writeTo("demo.gold.daily_sales").overwritePartitions()
+        gold.writeTo("demo.gold.daily_sales").overwrite(F.lit(True))
 
         # Collect ONLY the small aggregated report, never the raw order rows.
         rows = [row.asDict(recursive=True) for row in gold.orderBy("order_date", "city").collect()]
