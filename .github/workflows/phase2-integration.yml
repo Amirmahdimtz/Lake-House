@@ -6,6 +6,7 @@ on:
       - "docker-compose.cdc.yml"
       - "pipeline/**"
       - "scripts/run_cdc.py"
+      - "scripts/monitor_pipeline.py"
       - "tests/phase2_smoke.py"
       - ".github/workflows/phase2-integration.yml"
   workflow_dispatch:
@@ -24,7 +25,9 @@ jobs:
       - name: Start CDC pipeline
         run: python scripts/run_cdc.py start
       - name: Validate initial Debezium snapshot
-        run: python tests/phase2_smoke.py 730.50 4 --max-wait 420
+        run: python tests/phase2_smoke.py 730.50 4 --max-wait 240
+      - name: Validate operational monitor
+        run: python scripts/monitor_pipeline.py
       - name: Trigger insert, update and delete
         run: |
           docker compose -f docker-compose.yml -f docker-compose.cdc.yml --profile cdc exec -T postgres \
@@ -36,9 +39,19 @@ jobs:
               DELETE FROM public.orders WHERE order_id = 105;
               COMMIT;"
       - name: Validate ongoing CDC processing
-        run: python tests/phase2_smoke.py 800.50 4 --max-wait 240
+        run: python tests/phase2_smoke.py 800.50 4 --max-wait 180
       - name: Collect diagnostic logs on failure
         if: failure()
         run: |
+          echo "== Published output on runner =="
+          ls -la output/ || true
+          head -n 8 output/daily_sales.csv || true
+          echo "== Output mounted inside Spark container =="
+          docker compose -f docker-compose.yml -f docker-compose.cdc.yml --profile cdc exec -T spark-cdc \
+            ls -la /home/iceberg/output || true
+          echo "== Service status =="
           docker compose -f docker-compose.yml -f docker-compose.cdc.yml --profile cdc ps || true
-          docker compose -f docker-compose.yml -f docker-compose.cdc.yml --profile cdc logs --tail=150 postgres kafka connect spark-cdc rest object-store || true
+          echo "== Spark logs (last 600 lines) =="
+          docker compose -f docker-compose.yml -f docker-compose.cdc.yml --profile cdc logs --tail=600 spark-cdc || true
+          echo "== Remaining services (last 100 lines) =="
+          docker compose -f docker-compose.yml -f docker-compose.cdc.yml --profile cdc logs --tail=100 postgres kafka connect rest object-store || true
