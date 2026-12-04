@@ -102,3 +102,112 @@ python scripts/monitor_pipeline.py --watch --interval-seconds 30
 ```
 
 See [Phase 3 monitoring documentation](docs/phase3-monitoring.md) for limitations, thresholds, and optional HTTPS alert webhook. This phase is being developed on top of the Phase 2 branch and **is not production ready**.
+
+
+---
+
+## Demo on another laptop (Windows / PowerShell)
+
+این راهنما برای اجرای آزمایشی فاز سوم روی لپ‌تاپ دیگری (مثلاً سیستم مدیر یا رئیس) است. همه دستورات زیر را در **PowerShell** اجرا کنید. پروژه با داده‌های نمونه کار می‌کند و نباید به سیستم یا اطلاعات واقعی شرکت متصل شود.
+
+### 1. Prerequisites
+
+قبل از شروع، این موارد را روی لپ‌تاپ بررسی یا با مجوز شرکت نصب کنید:
+
+- [Git for Windows](https://git-scm.com/downloads/win) برای دریافت پروژه.
+- [Python](https://www.python.org/downloads/windows/) نسخه **3.10+** برای اجرای اسکریپت‌ها.
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) همراه **Docker Compose v2** برای اجرای PostgreSQL، Kafka، Debezium، Spark و Object Storage.
+- Docker Engine باید روشن باشد. در ویندوز، تنظیمات **WSL2** و **Virtualization** هم ممکن است لازم باشند.
+- حدود **16 GB RAM** توصیه می‌شود (به‌خصوص برای Kafka و Spark). برای دریافت اولیه Docker Images و Spark Packages اینترنت لازم است.
+
+برای بررسی پیش‌نیازها:
+
+```powershell
+git --version
+python --version
+docker --version
+docker compose version
+docker info
+```
+
+اگر `docker info` خطا داد، ابتدا Docker Desktop را باز کنید و وضعیت Docker Engine را بررسی کنید.
+
+### 2. Clone and checkout the Phase 3 branch
+
+```powershell
+Set-Location $HOME
+git clone https://github.com/Amirmahdimtz/Lake-House.git
+Set-Location Lake-House
+git switch feat/phase-3-observability
+```
+
+**Important:** فاز سوم هنوز روی `main` ادغام نشده؛ پس انتخاب شاخه `feat/phase-3-observability` ضروری است.
+
+### 3. Local configuration
+
+```powershell
+if (-not (Test-Path .env)) {
+    Copy-Item .env.example .env
+}
+```
+
+فایل `.env` فقط برای تنظیمات محلی است؛ رمزهای نمونه را برای محیط واقعی استفاده نکنید و این فایل را در Git ثبت نکنید.
+
+### 4. Start the CDC pipeline
+
+با Docker Desktop فعال:
+
+```powershell
+python scripts/run_cdc.py start
+python scripts/run_cdc.py status
+```
+
+اسکریپت سرویس‌های اصلی، Kafka و Debezium را راه‌اندازی و Spark Streaming را شروع می‌کند. خروجی این دستور به معنی تضمین موفقیت کل پردازش داده‌ها نیست؛ وضعیت تست و فایل گزارش را هم بررسی کنید.
+
+### 5. Check monitoring and the dashboard
+
+```powershell
+python scripts/monitor_pipeline.py
+```
+
+بعد از اینکه گزارش Gold واقعاً تولید شد، آدرس زیر را **روی همان لپ‌تاپ** در مرورگر باز کنید:
+
+**http://localhost:8501/dashboard.html**
+
+خروجی‌های Monitoring در `output/monitoring/status.json` و `output/monitoring/alerts.jsonl` ذخیره می‌شوند.
+
+برای پایش پیوسته در یک پنجره جدا:
+
+```powershell
+python scripts/monitor_pipeline.py --watch --interval-seconds 30
+```
+
+### 6. Demo: change an order and inspect the result
+
+با داده‌های نمونه، سفارش `101` در ابتدا مبلغ `120.00` دارد. بعد از آماده‌شدن Snapshot و گزارش اولیه، این دستور را اجرا کنید:
+
+```powershell
+docker compose -f docker-compose.yml -f docker-compose.cdc.yml --profile cdc exec postgres psql -U lakehouse -d lakehouse -c "UPDATE public.orders SET amount = 250.00 WHERE order_id = 101;"
+```
+
+اگر هیچ تغییر دیگری در داده‌های نمونه ایجاد نشده باشد و مسیر CDC درست کار کند، مجموع فروش پرداخت‌شده باید از **730.50** به **860.50** برسد. بعد از پردازش Micro-batch جدید، صفحه داشبورد را Refresh کنید.
+
+برای دیدن خطاهای Spark:
+
+```powershell
+docker compose -f docker-compose.yml -f docker-compose.cdc.yml --profile cdc logs --tail=100 spark-cdc
+```
+
+### 7. Stop the optional CDC services
+
+```powershell
+python scripts/run_cdc.py stop
+```
+
+این دستور سرویس‌های CDC را متوقف می‌کند و عمداً Volumeها را پاک نمی‌کند. برای پاک‌کردن داده‌ها، بدون بررسی اثر دستورهای حذف Volume اقدام نکنید.
+
+### Demo limitations
+
+**این پروژه هنوز یک نمونه آموزشی است، نه یک سرویس Production تأییدشده.** تست‌های Python و اعتبارسنجی Compose موفق شده‌اند، اما تست یکپارچه قبلی Snapshot اولیه شکست خورده بود و اجرای کامل فاز دوم/سوم هنوز نیازمند تأیید است. پیش از ارائه، همین مراحل را روی سیستم شخصی آزمایش کنید و برای مشکلات احتمالی زمان در نظر بگیرید.
+
+همچنین فاز اول Batch را هم‌زمان با Streaming فاز دوم اجرا نکنید؛ هر دو ممکن است جدول‌های Silver و Gold یکسان را تغییر دهند.
