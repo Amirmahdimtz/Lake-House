@@ -1,0 +1,108 @@
+# Phase 2 overlay: use with -f docker-compose.yml -f docker-compose.cdc.yml.
+# Does not change the default Phase 1 Docker Compose stack.
+services:
+  postgres:
+    command:
+      - postgres
+      - -c
+      - wal_level=logical
+      - -c
+      - max_replication_slots=10
+      - -c
+      - max_wal_senders=10
+
+  kafka:
+    image: apache/kafka:4.1.1
+    profiles: ["cdc"]
+    environment:
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: "broker,controller"
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka:9093"
+      KAFKA_LISTENERS: "PLAINTEXT://:9092,CONTROLLER://:9093"
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka:9092"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT"
+      KAFKA_INTER_BROKER_LISTENER_NAME: "PLAINTEXT"
+      KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_LOG_DIRS: "/var/lib/kafka/data"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_NUM_PARTITIONS: "1"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+
+  connect:
+    image: quay.io/debezium/connect:3.3
+    profiles: ["cdc"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    environment:
+      BOOTSTRAP_SERVERS: "kafka:9092"
+      GROUP_ID: "lakehouse-connect"
+      CONFIG_STORAGE_TOPIC: "lakehouse_connect_config"
+      OFFSET_STORAGE_TOPIC: "lakehouse_connect_offsets"
+      STATUS_STORAGE_TOPIC: "lakehouse_connect_status"
+      CONFIG_STORAGE_REPLICATION_FACTOR: "1"
+      OFFSET_STORAGE_REPLICATION_FACTOR: "1"
+      STATUS_STORAGE_REPLICATION_FACTOR: "1"
+      KEY_CONVERTER: "org.apache.kafka.connect.json.JsonConverter"
+      VALUE_CONVERTER: "org.apache.kafka.connect.json.JsonConverter"
+      KEY_CONVERTER_SCHEMAS_ENABLE: "false"
+      VALUE_CONVERTER_SCHEMAS_ENABLE: "false"
+    ports:
+      - "127.0.0.1:8083:8083"
+
+  spark-cdc:
+    image: tabulario/spark-iceberg:3.5.5_1.8.1
+    profiles: ["cdc"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+      rest:
+        condition: service_started
+    environment:
+      AWS_ACCESS_KEY_ID: ${OBJECT_STORE_ACCESS_KEY:?set OBJECT_STORE_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${OBJECT_STORE_SECRET_KEY:?set OBJECT_STORE_SECRET_KEY}
+      AWS_REGION: us-east-1
+    volumes:
+      - ./pipeline:/home/iceberg/pipeline:ro
+      - ./output:/home/iceberg/output
+      - ./data/checkpoints:/home/iceberg/checkpoints
+    entrypoint: ["spark-submit"]
+    command:
+      - "--master"
+      - "local[2]"
+      - "--packages"
+      - "org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.5"
+      - "--py-files"
+      - "/home/iceberg/pipeline/cdc_events.py"
+      - "--conf"
+      - "spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions"
+      - "--conf"
+      - "spark.sql.catalog.demo=org.apache.iceberg.spark.SparkCatalog"
+      - "--conf"
+      - "spark.sql.catalog.demo.type=rest"
+      - "--conf"
+      - "spark.sql.catalog.demo.uri=http://rest:8181"
+      - "--conf"
+      - "spark.sql.catalog.demo.io-impl=org.apache.iceberg.aws.s3.S3FileIO"
+      - "--conf"
+      - "spark.sql.catalog.demo.warehouse=s3://warehouse/"
+      - "--conf"
+      - "spark.sql.catalog.demo.s3.endpoint=http://object-store:9000"
+      - "--conf"
+      - "spark.sql.catalog.demo.s3.path-style-access=true"
+      - "/home/iceberg/pipeline/stream_cdc.py"
+    restart: on-failure
+
+volumes:
+  kafka_data:

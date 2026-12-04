@@ -8,3 +8,5 @@ data/staging/*
 output/*
 !output/.gitkeep
 .DS_Store
+data/checkpoints/*
+!data/checkpoints/.gitkeep

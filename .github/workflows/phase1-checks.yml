@@ -22,3 +22,5 @@ jobs:
         run: |
           cp .env.example .env
           docker compose config --quiet
+      - name: Validate Phase 2 Docker Compose overlay
+        run: docker compose -f docker-compose.yml -f docker-compose.cdc.yml --profile cdc config --quiet

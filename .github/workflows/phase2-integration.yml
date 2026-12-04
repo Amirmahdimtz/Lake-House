@@ -1,0 +1,44 @@
+name: Phase 2 integration smoke
+
+on:
+  pull_request:
+    paths:
+      - "docker-compose.cdc.yml"
+      - "pipeline/**"
+      - "scripts/run_cdc.py"
+      - "tests/phase2_smoke.py"
+      - ".github/workflows/phase2-integration.yml"
+  workflow_dispatch:
+
+jobs:
+  cdc-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Configure local demo
+        run: cp .env.example .env
+      - name: Start CDC pipeline
+        run: python scripts/run_cdc.py start
+      - name: Validate initial Debezium snapshot
+        run: python tests/phase2_smoke.py 730.50 4 --max-wait 420
+      - name: Trigger insert, update and delete
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.cdc.yml --profile cdc exec -T postgres \
+            psql -U lakehouse -d lakehouse -v ON_ERROR_STOP=1 -c "
+              BEGIN;
+              INSERT INTO public.orders (order_id, customer_id, city, amount, status, order_date)
+              VALUES (107, 7, 'Tehran', 50.00, 'paid', CURRENT_DATE);
+              UPDATE public.orders SET amount = 250.00 WHERE order_id = 101;
+              DELETE FROM public.orders WHERE order_id = 105;
+              COMMIT;"
+      - name: Validate ongoing CDC processing
+        run: python tests/phase2_smoke.py 800.50 4 --max-wait 240
+      - name: Collect diagnostic logs on failure
+        if: failure()
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.cdc.yml --profile cdc ps || true
+          docker compose -f docker-compose.yml -f docker-compose.cdc.yml --profile cdc logs --tail=150 postgres kafka connect spark-cdc rest object-store || true
