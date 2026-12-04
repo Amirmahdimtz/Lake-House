@@ -94,11 +94,11 @@ Phase 2 adds an optional local streaming path without removing the Batch MVP.
 
 ## Phase 3 (step 1): Monitoring and Alerting
 
-A local health monitor checks the Debezium connector, running Spark consumer and the published Gold report. It stores a machine-readable status JSON and transition alerts in ignored \`output/monitoring/\` files.
+A local health monitor checks the Debezium connector, running Spark consumer and the published Gold report. It stores a machine-readable status JSON and transition alerts in ignored `output/monitoring/` files.
 
-\`\`\`sh
+```sh
 python scripts/monitor_pipeline.py
 python scripts/monitor_pipeline.py --watch --interval-seconds 30
-\`\`\`
+```
 
 See [Phase 3 monitoring documentation](docs/phase3-monitoring.md) for limitations, thresholds, and optional HTTPS alert webhook. This phase is being developed on top of the Phase 2 branch and **is not production ready**.
