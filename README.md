@@ -82,3 +82,11 @@ The same orders are not duplicated by subsequent runs: each batch **atomically r
 This first phase does **not** include CDC, Kafka, Airflow, automatic scheduling, production authentication, authorization, backups, or incremental processing. Those are later phases. The batch uses a temporary local CSV handoff; actual Iceberg tables live in S3-compatible storage.
 
 Do not put real customer data or real credentials in this environment.
+
+## Phase 2 — CDC + Kafka + Structured Streaming
+
+Phase 2 adds an optional local streaming path without removing the Batch MVP.
+
+**Quick start:** `python scripts/run_cdc.py start` (after copying `.env.example` to `.env`). The source is Debezium PostgreSQL logical replication, Kafka buffers changes, and Spark micro-batches use Iceberg `MERGE` for current-state orders.
+
+**Read the [Phase 2 walkthrough, test cases and caveats](docs/phase2-cdc.md) before starting.** Do not run Phase 1 batch writes concurrently with the streaming consumer. Docker End-to-End has not yet been verified.
