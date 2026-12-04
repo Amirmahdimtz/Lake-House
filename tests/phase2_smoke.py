@@ -28,6 +28,19 @@ def report_totals() -> tuple[Decimal, int] | None:
         return None
 
 
+def report_diagnostics() -> str:
+    """Describe only the demo report, without reading credentials or unrelated files."""
+    try:
+        if not REPORT.is_file():
+            return f"missing at {REPORT}"
+        size = REPORT.stat().st_size
+        with REPORT.open(encoding="utf-8") as stream:
+            preview = stream.read(400)
+        return f"path={REPORT}, size={size}, preview={preview!r}"
+    except OSError as error:
+        return f"unreadable ({type(error).__name__})"
+
+
 def wait_for_totals(amount: Decimal, count: int, max_wait: int) -> None:
     deadline = time.monotonic() + max_wait
     last = None
@@ -37,7 +50,9 @@ def wait_for_totals(amount: Decimal, count: int, max_wait: int) -> None:
             print(f"Sales dashboard validated: amount={amount}, count={count}")
             return
         time.sleep(3)
-    raise RuntimeError(f"Expected amount={amount}, count={count}; last report={last}")
+    raise RuntimeError(
+        f"Expected amount={amount}, count={count}; last report={last}; {report_diagnostics()}"
+    )
 
 
 if __name__ == "__main__":

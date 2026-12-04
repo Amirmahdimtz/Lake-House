@@ -90,3 +90,15 @@ Phase 2 adds an optional local streaming path without removing the Batch MVP.
 **Quick start:** `python scripts/run_cdc.py start` (after copying `.env.example` to `.env`). The source is Debezium PostgreSQL logical replication, Kafka buffers changes, and Spark micro-batches use Iceberg `MERGE` for current-state orders.
 
 **Read the [Phase 2 walkthrough, test cases and caveats](docs/phase2-cdc.md) before starting.** Do not run Phase 1 batch writes concurrently with the streaming consumer. Docker End-to-End has not yet been verified.
+
+
+## Phase 3 (step 1): Monitoring and Alerting
+
+A local health monitor checks the Debezium connector, running Spark consumer and the published Gold report. It stores a machine-readable status JSON and transition alerts in ignored \`output/monitoring/\` files.
+
+\`\`\`sh
+python scripts/monitor_pipeline.py
+python scripts/monitor_pipeline.py --watch --interval-seconds 30
+\`\`\`
+
+See [Phase 3 monitoring documentation](docs/phase3-monitoring.md) for limitations, thresholds, and optional HTTPS alert webhook. This phase is being developed on top of the Phase 2 branch and **is not production ready**.
